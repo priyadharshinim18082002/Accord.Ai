@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Accord.ai courtroom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <div class="head">
+    <h1 id="title">Courtroom</h1>
+    <div class="row"><span id="num" class="badge"></span><span id="role" class="badge"></span></div>
+  </div>
+  <p id="phase" class="muted"></p>
+  <div id="flag" class="notice" hidden>This conversation may involve safety concerns. If you or someone else is in danger, contact your local emergency services.</div>
+  <p id="error" role="alert" class="muted"></p>
+
+  <section id="consent" class="card" hidden>
+    <h2>You've been invited to talk this through</h2>
+    <p id="desc"></p>
+    <p class="muted">A neutral AI mediator will first talk with each of you privately, then with both of you together. It won't decide who is right, and nothing here is legally binding. You can leave at any time.</p>
+    <div class="row"><button class="primary" id="join">Join courtroom</button><button class="danger" id="decline">Decline and close</button></div>
+  </section>
+
+  <section id="wait" class="card" hidden><p id="waitmsg" class="muted"></p></section>
+
+  <section id="chat" class="card" hidden>
+    <div id="log" aria-live="polite"></div>
+    <form id="composer">
+      <textarea id="text" maxlength="2000" required aria-label="Your message" placeholder="Type your message"></textarea>
+      <button class="primary" id="send">Send</button>
+    </form>
+    <div class="row" id="actions" style="margin-top:14px"></div>
+  </section>
+
+  <section id="closed" class="card" hidden><p>This courtroom is closed.</p></section>
+
+  <div class="row" style="margin-top:24px">
+    <button id="leave" class="danger">Leave courtroom</button>
+    <button id="del" class="danger">Delete this case and its messages</button>
+  </div>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('t');
+const $ = id => document.getElementById(id);
+let S = null, lastKey = '';
+
+async function api(path = '', method = 'GET', body) {
+  const r = await fetch('/api/room/' + encodeURIComponent(token) + path,
+    {method, headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Something went wrong. Try again.');
+  return d;
+}
+const show = (id, on) => $(id).hidden = !on;
+const who = s => s === 'mediator' ? 'Mediator' : (s === S.role ? `You (Party ${s})` : `Party ${s}`);
+
+function button(label, fn, cls = '') {
+  const b = document.createElement('button'); b.textContent = label; b.className = cls;
+  b.onclick = async () => { b.disabled = true; try { await fn(); await load(); } catch (e) { $('error').textContent = e.message; b.disabled = false; } };
+  return b;
+}
+
+function render() {
+  $('title').textContent = S.title; $('num').textContent = S.case_id;
+  $('role').textContent = 'You are Party ' + S.role; $('role').className = 'badge ' + S.role;
+  show('flag', S.flagged); $('error').textContent = '';
+  const labels = {invited:'Waiting for both people to join', private:'Private session: only you and the mediator can see this',
+                  joint:'Joint session: both of you can see this', closed:'Closed'};
+  $('phase').textContent = labels[S.phase];
+  const needsConsent = !S.me.consented && S.phase !== 'closed';
+  show('consent', needsConsent); $('desc').textContent = S.description;
+  show('wait', S.phase === 'invited' && S.me.consented);
+  $('waitmsg').textContent = 'Waiting for the other person to accept the invitation. You can come back to this page any time.';
+  const chatting = ['private','joint'].includes(S.phase) && S.me.consented && !S.me.left;
+  show('chat', chatting || S.phase === 'closed' && S.messages.some(m => m.channel === 'joint'));
+  show('closed', S.phase === 'closed'); $('composer').hidden = !chatting;
+  show('leave', S.phase !== 'closed'); 
+
+  const channel = S.phase === 'private' ? 'private_' + S.role : 'joint';
+  const msgs = S.messages.filter(m => m.channel === channel);
+  const key = channel + ':' + msgs.length;
+  if (key !== lastKey) {
+    lastKey = key; $('log').replaceChildren();
+    for (const m of msgs) {
+      const d = document.createElement('div'); d.className = 'msg ' + m.sender + (m.sender === S.role ? ' me' : '');
+      const s = document.createElement('small'); s.textContent = who(m.sender);
+      d.append(s, document.createTextNode(m.content)); $('log').append(d);
+    }
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+  const a = $('actions'); a.replaceChildren();
+  if (S.phase === 'private') {
+    if (!S.me.ready) a.append(button("I'm ready for the joint session", () => api('/ready', 'POST')));
+    else { const p = document.createElement('span'); p.className = 'muted'; p.textContent = S.other.ready ? 'Starting joint session...' : 'Waiting for the other person to be ready.'; a.append(p); }
+  } else if (S.phase === 'joint') {
+    a.append(button('Ask mediator for a summary', () => api('/summary', 'POST')));
+    if (!S.me.accepted) a.append(button('Accept latest summary', () => api('/accept', 'POST'), 'primary'));
+    else { const p = document.createElement('span'); p.className = 'muted'; p.textContent = 'You accepted. Waiting for the other person.'; a.append(p); }
+  }
+}
+
+async function load() {
+  try { S = await api(); render(); } catch (e) { $('error').textContent = e.message; clearInterval(timer); }
+}
+$('join').onclick = async () => { try { await api('/consent', 'POST'); load(); } catch (e) { $('error').textContent = e.message; } };
+$('decline').onclick = async () => { try { await api('/leave', 'POST'); load(); } catch (e) { $('error').textContent = e.message; } };
+$('leave').onclick = async () => { if (confirm('Leave and close this courtroom for both of you?')) { try { await api('/leave', 'POST'); load(); } catch (e) { $('error').textContent = e.message; } } };
+$('del').onclick = async () => { if (confirm('Permanently delete this case and all messages for both people?')) { try { await api('', 'DELETE'); document.body.innerHTML = '<main><h1>Case deleted</h1><p class="muted">All messages have been removed.</p></main>'; clearInterval(timer); } catch (e) { $('error').textContent = e.message; } } };
+$('composer').addEventListener('submit', async e => {
+  e.preventDefault(); const t = $('text').value.trim(); if (!t) return;
+  $('send').disabled = true; $('text').disabled = true;
+  try { await api('/message', 'POST', {content: t}); $('text').value = ''; await load(); }
+  catch (err) { $('error').textContent = err.message; }
+  $('send').disabled = false; $('text').disabled = false; $('text').focus();
+});
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); } });
+
+load(); const timer = setInterval(load, 3000);
+</script>
+</body>
+</html>

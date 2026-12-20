@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Accord.ai: talk it through, just the two of you</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <h1>Settle it between the two of you.</h1>
+  <p class="muted">Invite the other person to a private courtroom. A neutral AI mediator listens to each of you separately, then helps you find an agreement together. No third person involved.</p>
+
+  <div class="notice">Not for situations involving violence, abuse, stalking, threats or self-harm. If you're in danger, contact your local emergency services. This is a mediation aid, not a court: outcomes are not legally binding.</div>
+
+  <form id="f" class="card">
+    <label for="you">Your email</label>
+    <input id="you" type="email" required autocomplete="email">
+    <label for="other">The other person's email</label>
+    <input id="other" type="email" required>
+    <label for="title">What is this about?</label>
+    <input id="title" type="text" required minlength="3" maxlength="120" placeholder="e.g. Shared rent and bills">
+    <label for="desc">Describe the situation neutrally</label>
+    <textarea id="desc" required minlength="10" maxlength="1500" placeholder="Stick to what happened. The other person will see this when invited."></textarea>
+    <label class="check"><input id="ok" type="checkbox" required> <span>I understand this isn't legal advice, and the other person can decline or leave at any time.</span></label>
+    <div class="row" style="margin-top:18px"><button class="primary" id="go">Send invitations</button></div>
+    <p id="err" class="muted" role="alert" style="margin-top:12px"></p>
+  </form>
+
+  <div id="done" class="card" hidden>
+    <h2>Invitations sent</h2>
+    <p>Courtroom <strong id="num"></strong> is ready. Each of you has received a personal link by email. Links expire in 7 days.</p>
+    <div id="dev"></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$('f').addEventListener('submit', async e => {
+  e.preventDefault(); $('err').textContent = ''; $('go').disabled = true;
+  try {
+    const r = await fetch('/api/cases', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({your_email:$('you').value, other_email:$('other').value, title:$('title').value, description:$('desc').value})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Please check the details and try again.');
+    $('f').hidden = true; $('done').hidden = false; $('num').textContent = d.case_id;
+    if (d.dev_links) {
+      const p = document.createElement('p'); p.className = 'muted';
+      p.textContent = 'Dev mode links: ';
+      for (const [k, v] of Object.entries(d.dev_links)) {
+        const a = document.createElement('a'); a.href = v; a.textContent = 'Party ' + k; a.target = '_blank';
+        p.append(a, ' ');
+      }
+      $('dev').append(p);
+    }
+  } catch (err) { $('err').textContent = err.message; $('go').disabled = false; }
+});
+</script>
+</body>
+</html>
